@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Couch Libs</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="stylesheet" href="/style.css">
+<script>document.documentElement.dataset.theme = localStorage.getItem('couchlibs-theme') || 'dark';</script>
+</head>
+<body>
+<div class="play">
+  <div id="joinScreen" class="join" hidden>
+    <h1 class="logo">COUCH <b>LIBS</b></h1>
+    <input type="text" id="name" placeholder="Your name" maxlength="16" autocomplete="off" enterkeyhint="go">
+    <div id="joinColors" class="swatches"></div>
+    <button id="joinBtn" class="big-btn">Join game</button>
+  </div>
+  <header id="header" hidden>
+    <div class="who" id="who" role="button" tabindex="0" title="Change your name"></div>
+    <div class="clock" id="clock" hidden></div>
+    <div class="right">
+      <button class="score-btn" id="scoreBtn" title="Show the scores"></button>
+      <button class="secondary theme-btn" id="themeBtn"></button>
+    </div>
+  </header>
+  <div id="body"></div>
+  <div id="hostbar" class="hostbar" hidden></div>
+  <!-- Tap your points for the live scoreboard. -->
+  <div id="sheet" class="sheet" hidden>
+    <div class="sheet-card">
+      <div class="sheet-head"><span>Scores</span><button class="secondary" id="sheetClose">✕</button></div>
+      <div id="sheetBody"></div>
+    </div>
+  </div>
+</div>
+<script src="/common.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+
+// A #t=... link pins this device to a seat token (handy for bookmarking).
+const hashToken = new URLSearchParams(location.hash.slice(1)).get('t');
+if (hashToken) localStorage.setItem('couchlibs-token', hashToken);
+let token = localStorage.getItem('couchlibs-token');
+if (!token) {
+  token = Array.from({ length: 24 }, () => Math.floor(Math.random() * 36).toString(36)).join('');
+  localStorage.setItem('couchlibs-token', token);
+}
+$('name').value = localStorage.getItem('couchlibs-name') || '';
+let pickedColor = localStorage.getItem('couchlibs-color');
+
+let st = null;
+// Unsent answers by prompt, so a re-render never loses typing. Keyed by the
+// prompt's text (not its position), so a new game never brings back old text.
+const drafts = {};
+let lastTask = '';
+
+const conn = connect(token, (s) => {
+  st = s;
+  // Buzz when there's something new to do.
+  const task = st.me && st.players[st.me.index].status === 'todo' ? `${st.round}-${JSON.stringify(st.phase)}` : '';
+  if (task && task !== lastTask && navigator.vibrate) navigator.vibrate(150);
+  lastTask = task;
+  render();
+}, toast);
+const send = (type, extra = {}) => conn.send({ type, ...extra });
+
+$('joinBtn').onclick = () => {
+  const name = $('name').value.trim();
+  if (!name) return toast('Enter a name');
+  localStorage.setItem('couchlibs-name', name);
+  const free = st && st.colors.filter((c) => !st.players.some((p) => p.color === c));
+  const color = free && free.includes(pickedColor) ? pickedColor : undefined;
+  send('join', color ? { name, color } : { name });
+};
+$('name').addEventListener('keydown', (e) => e.key === 'Enter' && $('joinBtn').click());
+$('joinColors').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-c]');
+  if (!b) return;
+  pickedColor = b.dataset.c;
+  localStorage.setItem('couchlibs-color', pickedColor);
+  render();
+});
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-act]');
+  if (!t || t.disabled) return;
+  const d = t.dataset;
+  switch (d.act) {
+    case 'color':
+      pickedColor = d.c;
+      localStorage.setItem('couchlibs-color', d.c);
+      send('join', { name: st.players[st.me.index].name, color: d.c });
+      break;
+    case 'leave': send('leave'); break;
+    case 'start': send('start'); break;
+    case 'again': send('new_game'); break;
+    case 'next': send('next'); break;
+    case 'pause': send(st.paused ? 'resume' : 'pause'); break;
+    case 'claim': send('claim', { seat: +d.seat }); break;
+    case 'vote': send('vote', { side: +d.side }); break;
+    case 'fvote': send('final_vote', { slot: +d.slot }); break;
+    case 'funvote': send('final_unvote', { slot: +d.slot }); break;
+    case 'clear': {
+      const form = t.closest('form');
+      const input = form.querySelector('input');
+      input.value = '';
+      delete drafts[form.dataset.key];
+      syncField(form);
+      input.focus();
+      break;
+    }
+  }
+});
+
+document.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const form = e.target;
+  const input = form.querySelector('input');
+  const text = input.value.trim();
+  if (!text) return toast('Write something first');
+  delete drafts[form.dataset.key];
+  if (form.dataset.kind === 'final') send('final_answer', { text });
+  else send('answer', { idx: +form.dataset.idx, text });
+});
+
+document.addEventListener('input', (e) => {
+  const form = e.target.closest('form');
+  if (!form) return;
+  drafts[form.dataset.key] = e.target.value;
+  syncField(form);
+});
+
+/** Character count, and the clear button only when there's something to clear. */
+function syncField(form) {
+  const input = form.querySelector('input');
+  form.querySelector('.count').textContent = `${input.value.length} / ${st.max_answer}`;
+  form.querySelector('.clear').hidden = !input.value;
+}
+
+bindSettings(send, () => st);
+setInterval(() => st && renderTimer(), 250);
+
+function renderTimer() {
+  renderClock($('clock'), st);
+}
+
+let sheetOpen = false;
+$('scoreBtn').onclick = () => { sheetOpen = true; render(); };
+$('sheetClose').onclick = () => { sheetOpen = false; render(); };
+$('sheet').onclick = (e) => { if (e.target === $('sheet')) { sheetOpen = false; render(); } };
+// Tap your name to change it, any time.
+$('who').onclick = () => {
+  const current = st.players[st.me.index].name;
+  const name = prompt('Change your name', current);
+  if (name == null || !name.trim() || name.trim() === current) return;
+  localStorage.setItem('couchlibs-name', name.trim());
+  send('rename', { name: name.trim() });
+};
+$('themeBtn').textContent = themeIcon();
+$('themeBtn').onclick = () => { toggleTheme(); $('themeBtn').textContent = themeIcon(); };
+
+/** The scoreboard sheet: live bars, with what each player has gained this round. */
+function renderSheet() {
+  const open = sheetOpen && !!st.me;
+  $('sheet').hidden = !open;
+  if (!open) return;
+  const where = st.phase.kind === 'lobby' ? 'No points yet. The game hasn\'t started.'
+    : `${roundName(st) || 'Game over'} · you're #${st.me.rank}`;
+  setHtml($('sheetBody'), `<div class="note-line">${where}</div>${scoreBarsHtml(st, st.me.index)}`);
+}
+
+function swatchesHtml(current) {
+  const mine = st.me ? st.players[st.me.index].color : null;
+  return st.colors.map((c) => {
+    const taken = st.players.some((p) => p.color === c && p.color !== mine);
+    return `<button class="swatch ${c === current ? 'active' : ''}" data-act="color" data-c="${c}"
+      style="background:${c}" ${taken ? 'disabled' : ''} aria-label="color ${c}"></button>`;
+  }).join('');
+}
+
+function render() {
+  const me = st.me;
+  const ph = st.phase.kind;
+  $('joinScreen').hidden = !!me || ph !== 'lobby';
+  $('header').hidden = !me;
+  if (!me) $('sheet').hidden = true;
+  if (!me && ph === 'lobby') {
+    const free = st.colors.filter((c) => !st.players.some((p) => p.color === c));
+    if (!free.includes(pickedColor)) pickedColor = free[0];
+    // Join screen swatches only pick locally (no data-act, so they don't send).
+    setHtml($('joinColors'), st.colors.map((c) => `<button class="swatch ${c === pickedColor ? 'active' : ''}" data-c="${c}"
+      style="background:${c}" ${free.includes(c) ? '' : 'disabled'} aria-label="color ${c}"></button>`).join(''));
+    $('joinBtn').disabled = st.players.length >= st.max_players;
+    $('joinBtn').textContent = st.players.length >= st.max_players ? 'Game is full' : 'Join game';
+    setHtml($('body'), '');
+    return;
+  }
+  if (!me) {
+    setHtml($('body'), claimHtml());
+    return;
+  }
+  const p = st.players[me.index];
+  document.title = `Couch Libs: ${p.name}`;
+  setHtml($('who'), `${avatar(p)}<span>${esc(p.name)}</span><span class="edit" aria-hidden="true">✎</span>`);
+  $('scoreBtn').textContent = `${fmt(p.score)} pts`;
+  renderTimer();
+  renderSheet();
+  setHtml($('body'), bodyHtml());
+  // The host can run the game from their phone too.
+  const inGame = !['lobby', 'game_over'].includes(st.phase.kind);
+  $('hostbar').hidden = !(me.host && inGame);
+  setHtml($('hostbar'), me.host && inGame ? `<span class="muted">Host</span>
+    ${st.time_left != null || st.paused ? `<button class="secondary" data-act="pause">${st.paused ? '▶ Resume' : '⏸ Pause'}</button>` : ''}
+    <button data-act="next">Next ▶</button>` : '');
+  // A freshly drawn answer box gets any draft back, and the cursor.
+  const form = document.querySelector('#body form');
+  const input = form && form.querySelector('input');
+  if (input && !input._ready) {
+    input._ready = true;
+    input.value = drafts[form.dataset.key] || '';
+    syncField(form);
+    input.focus();
+  }
+}
+
+function claimHtml() {
+  const off = st.players.map((p, i) => ({ p, i })).filter(({ p }) => !p.connected);
+  if (!off.length) {
+    return `<div class="note"><span class="em">🍿</span>A game is in progress.<br>You can join the next one!</div>`;
+  }
+  return `<div class="card claim"><h3>Game in progress</h3><p class="muted" style="margin:0 0 8px">Lost your phone? Pick yourself to rejoin:</p>
+    ${off.map(({ p, i }) => `<button data-act="claim" data-seat="${i}">${avatar(p, 'sm')}I'm ${esc(p.name)}</button>`).join('')}</div>`;
+}
+
+function answerForm(kind, key, idx, label, prompt) {
+  return `<form class="card" data-kind="${kind}" data-key="${esc(key)}" data-idx="${idx}">
+    <h3>${label}</h3><div class="q">${esc(prompt)}</div>
+    <div class="field"><input type="text" maxlength="${st.max_answer}" aria-label="Your answer"
+      autocomplete="off" autocapitalize="sentences" enterkeyhint="send">
+      <button type="button" class="clear" data-act="clear" aria-label="Clear" hidden>✕</button></div>
+    <div class="count"></div>
+    <button class="big-btn" style="margin-top:8px">Send</button></form>`;
+}
+
+const lookAtTv = (msg = 'Eyes on the TV') => `<div class="note"><span class="em">👀</span>${msg}</div>`;
+
+function bodyHtml() {
+  const me = st.me;
+  const ph = st.phase.kind;
+  switch (ph) {
+    case 'lobby': {
+      const p = st.players[me.index];
+      const n = st.players.length;
+      const host = me.host ? `<div class="card host"><h3>You're the host</h3>
+          ${settingsHtml(st)}
+          <button class="big-btn" data-act="start" ${n < st.min_players ? 'disabled' : ''}>${n < st.min_players
+            ? `Need ${st.min_players - n} more` : `Everybody's in · Start (${n})`}</button></div>` : '';
+      return `<div class="note" style="padding:10px"><span class="em">🛋️</span>You're in! ${me.host ? 'Start when everyone has joined.' : 'Waiting for the game to start…'}</div>
+        ${host || `<div class="muted" style="text-align:center">${settingsSummary(st)}</div>`}
+        <div class="card"><h3>Players (${n}/${st.max_players})</h3><div class="players">${st.players.map(chip).join('')}</div></div>
+        <div class="card"><h3>Your color</h3><div class="swatches">${swatchesHtml(p.color)}</div></div>
+        <button class="secondary" data-act="leave">Leave game</button>`;
+    }
+    case 'answer': {
+      const todo = me.prompts.filter((q) => q.answer == null);
+      if (!todo.length) return `<div class="note"><span class="em">✅</span>All answered!<br>Waiting for everyone else…</div>`;
+      const q = todo[0];
+      const n = me.prompts.length - todo.length + 1;
+      return answerForm('round', `round:${q.prompt}`, q.idx, `${roundName(st)} · Prompt ${n} of ${me.prompts.length}`, q.prompt);
+    }
+    case 'vote': {
+      const m = st.matchup;
+      if (me.side != null) {
+        return `<div class="card"><h3>Your matchup</h3><div class="q">${esc(m.prompt)}</div></div>
+          <div class="note"><span class="em">🤞</span>Everyone else is voting on your answer…</div>`;
+      }
+      return `<div class="card"><h3>Which is better?</h3><div class="q">${esc(m.prompt)}</div></div>
+        <div class="choices">${[0, 1].map((s) => `<button class="choice ${me.vote === s ? 'active' : ''}" data-act="vote" data-side="${s}">${esc(m.answers[s])}</button>`).join('')}</div>
+        ${me.vote != null ? '<div class="muted" style="text-align:center">Vote in! Tap the other one to change it.</div>' : ''}`;
+    }
+    case 'reveal': {
+      const m = st.matchup;
+      const safety = me.side != null && m.safety && m.safety[me.side]
+        ? '<br><span class="muted" style="font-size:16px">🛟 Time ran out, so you got a safety answer (half points)</span>' : '';
+      if (me.side != null && m.points[me.side]) return lookAtTv(`Eyes on the TV<br><b>+${fmt(m.points[me.side])}</b> for you!${safety}`);
+      return lookAtTv(`Eyes on the TV${safety}`);
+    }
+    case 'scores': return `<div class="note" style="padding:10px 0 0"><span class="em">📊</span>You're #${me.rank} with ${fmt(st.players[me.index].score)} points</div>${scoreBarsHtml(st, me.index)}<div class="muted" style="text-align:center">${nextText(st)}</div>`;
+    case 'final_answer':
+      if (me.final_answer != null) return `<div class="note"><span class="em">✅</span>Answer in!<br>Waiting for everyone else…</div>`;
+      return answerForm('final', `final:${st.final.prompt}`, 0, 'Final round · Everyone gets this one', st.final.prompt);
+    case 'final_vote': {
+      const f = st.final;
+      const choices = f.answers.map((a, i) => ({ a, i })).filter(({ i }) => i !== me.final_slot);
+      const used = me.final_votes.reduce((x, y) => x + y, 0);
+      const left = st.final_votes - used;
+      const dots = Array.from({ length: st.final_votes }, (_, k) => `<span class="vdot ${k < left ? 'on' : ''}">✓</span>`).join('');
+      return `<div class="card"><h3>Hand out your ${st.final_votes} votes</h3><div class="q">${esc(f.prompt)}</div>
+          <div class="ballot">${dots}<span>${left ? `${plural(left, 'vote')} left · stack them or spread them` : 'All votes in! Tap − to move one.'}</span></div></div>
+        <div class="choices">${choices.map(({ a, i }) => {
+          const n = me.final_votes[i] || 0;
+          return `<div class="fchoice"><button class="choice ${n ? 'picked' : ''}" data-act="fvote" data-slot="${i}">${esc(a)}
+            ${n ? `<span class="ticks">${'✓'.repeat(n)}</span>` : ''}</button>
+            ${n ? `<button class="secondary minus" data-act="funvote" data-slot="${i}" aria-label="Take back a vote">−</button>` : ''}</div>`;
+        }).join('')}</div>
+        ${me.final_slot != null ? '<div class="muted" style="text-align:center">Your own answer isn\'t on the list.</div>' : ''}`;
+    }
+    case 'final_reveal': return lookAtTv();
+    case 'game_over': {
+      const again = me.host ? '<button class="big-btn" data-act="again">Play again</button>' : '';
+      const em = me.rank === 1 ? '🏆' : me.rank <= 3 ? '🎉' : '🛋️';
+      return `<div class="note"><span class="em">${em}</span>You finished #${me.rank}!</div>${miniBoard()}${again}`;
+    }
+  }
+  return '';
+}
+
+function miniBoard() {
+  return `<div class="board">${standings(st.players).map((p) => `
+    <div class="row ${p.i === st.me.index ? 'me' : ''}"><span class="rank">${p.rank}</span>${avatar(p, 'sm')}
+      <span class="name">${esc(p.name)}</span><span class="gain">${p.gained && st.phase.kind === 'scores' ? `+${fmt(p.gained)}` : ''}</span>
+      <span class="score">${fmt(p.score)}</span></div>`).join('')}</div>`;
+}
+</script>
+</body>
+</html>

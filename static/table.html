@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Couch Libs: TV</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="stylesheet" href="/style.css">
+<script>document.documentElement.dataset.theme = localStorage.getItem('couchlibs-theme') || 'dark';</script>
+</head>
+<body>
+<div class="tv">
+  <div class="top">
+    <div class="left">
+      <h1 class="logo">COUCH <b>LIBS</b></h1>
+      <div class="round" id="round"></div>
+    </div>
+    <!-- Countdown: the ring drains as time runs out. -->
+    <div class="clock" id="clock" hidden></div>
+    <div class="right">
+      <button class="secondary" id="pause" hidden></button>
+      <button class="secondary" id="next" hidden>Next ▶</button>
+      <button class="secondary" id="newgame" hidden>New game</button>
+      <a class="gh" href="https://github.com/tlee753/couch-libs" target="_blank" rel="noopener" title="Couch Libs on GitHub" aria-label="GitHub">
+      <svg viewBox="0 0 16 16" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button class="secondary" id="theme" title="Switch theme"></button>
+    </div>
+  </div>
+  <div class="stage" id="stage"></div>
+  <div class="strip" id="strip"></div>
+</div>
+<script src="/common.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let st = null;
+let joinUrl = '';
+const conn = connect(null, (s) => { st = s; render(); }, toast);
+const send = (type, extra = {}) => conn.send({ type, ...extra });
+
+fetch('/info').then((r) => r.json()).then((i) => { joinUrl = i.join_url; if (st) render(); });
+$('theme').textContent = themeIcon();
+$('theme').onclick = () => { toggleTheme(); $('theme').textContent = themeIcon(); };
+$('next').onclick = () => send('next');
+$('pause').onclick = () => send(st.paused ? 'resume' : 'pause');
+$('newgame').onclick = () => {
+  if (st.phase.kind === 'game_over' || confirm('Abandon this game and go back to the lobby?')) send('new_game');
+};
+
+// Clicks inside the stage (it's re-rendered, so delegate).
+$('stage').addEventListener('click', (e) => {
+  const t = e.target.closest('[data-act]');
+  if (!t) return;
+  const act = t.dataset.act;
+  if (act === 'start') send('start');
+  else if (act === 'again') send('new_game');
+  else if (act === 'kick') {
+    const p = st.players[+t.dataset.seat];
+    if (confirm(`Remove ${p.name} from the game?`)) send('kick', { seat: +t.dataset.seat });
+  }
+});
+
+bindSettings(send, () => st);
+
+// Keep the TV awake where supported.
+if (navigator.wakeLock) {
+  const lock = () => navigator.wakeLock.request('screen').catch(() => {});
+  lock();
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && lock());
+}
+
+// The countdown ticks between server updates.
+setInterval(() => st && renderTimer(), 200);
+
+function renderTimer() {
+  renderClock($('clock'), st);
+}
+
+function render() {
+  const ph = st.phase.kind;
+  const inGame = ph !== 'lobby' && ph !== 'game_over';
+  $('round').textContent = ph === 'game_over' ? '' : roundName(st) + (st.matchup_index != null ? ` · Matchup ${st.matchup_index + 1} of ${st.matchup_count}` : '');
+  $('pause').hidden = !inGame || (st.time_left == null && !st.paused);
+  $('pause').textContent = st.paused ? '▶ Resume' : '⏸ Pause';
+  $('next').hidden = !inGame;
+  $('newgame').hidden = ph === 'lobby';
+  renderTimer();
+  setHtml($('stage'), stageHtml());
+  // The leaderboard screens show scores already.
+  setHtml($('strip'), ['lobby', 'scores', 'game_over'].includes(ph) ? '' : stripHtml());
+}
+
+function stageHtml() {
+  const ph = st.phase.kind;
+  const P = st.players;
+  switch (ph) {
+    case 'lobby': {
+      const n = P.length;
+      return `
+        <div class="join-box">
+          <a href="${esc(joinUrl)}" target="_blank" rel="noopener"><img class="qr" src="/qr.svg" alt="Join QR code"></a>
+          <div class="steps">
+            <div>📱 Scan the code, or go to</div>
+            <a class="url" href="${esc(joinUrl)}" target="_blank" rel="noopener">${esc(joinUrl)}</a>
+            <div>✍️ Write funny answers to prompts</div>
+            <div>🗳️ Vote for your favorites on your phone</div>
+            <div class="muted" style="font-size:18px">${st.min_players}–${st.max_players} players</div>
+          </div>
+        </div>
+        <div class="lobby-players">${n ? P.map((p, i) => `<span class="chip" data-act="kick" data-seat="${i}" title="Click to remove">${avatar(p, 'sm')}${esc(p.name)}</span>`).join('') : '<span class="muted">Waiting for players…</span>'}</div>
+        ${settingsHtml(st)}
+        <button class="start-btn" data-act="start" ${n < st.min_players ? 'disabled' : ''}>
+          ${n < st.min_players ? `Need ${st.min_players - n} more player${st.min_players - n === 1 ? '' : 's'}` : `Start game · ${n} players`}</button>`;
+    }
+    case 'answer': {
+      const left = P.filter((p) => p.status === 'todo').length;
+      const x = st.round >= 2 && st.settings.double_points ? `<h2>Points ×${roundMult(st.round)} this round!</h2>` : '';
+      return `<p class="big">Round ${st.round}</p>${x}
+        <h1>Answer your two prompts on your phone</h1>
+        <div class="hint">${left ? `Waiting on ${plural(left, 'player')}…` : 'All in!'}</div>`;
+    }
+    case 'vote':
+    case 'reveal': return matchupHtml(st.matchup, ph === 'reveal');
+    case 'scores': {
+      return `<h1>Scores after round ${st.round}</h1>${scoreBarsHtml(st)}<div class="hint">${nextText(st)}</div>`;
+    }
+    case 'final_answer': {
+      const left = P.filter((p) => p.status === 'todo').length;
+      return `<h2>🔥 Final round: everyone answers the same prompt</h2>
+        <div class="prompt-card">${esc(st.final.prompt)}</div>
+        <div class="hint">${left ? `Waiting on ${plural(left, 'player')}…` : 'All in!'}</div>`;
+    }
+    case 'final_vote': {
+      const answers = st.final.answers;
+      return `<div class="prompt-card">${esc(st.final.prompt)}</div>
+        <div class="grid ${answers.length > 8 ? 'dense' : ''}">${answers.map((a, i) =>
+          `<div class="answer"><span class="letter">${i + 1}</span>${esc(a)}</div>`).join('')}</div>
+        <div class="hint">Hand out your ${st.final_votes} votes on your phone: stack them on one answer or spread them around</div>`;
+    }
+    case 'final_reveal': return finalRevealHtml();
+    case 'game_over': {
+      const s = standings(P);
+      const top = s.filter((p) => p.rank === 1);
+      const title = top.length > 1 ? `🏆 It's a tie: ${top.map((p) => esc(p.name)).join(' & ')}!` : `🏆 ${esc(top[0].name)} wins!`;
+      return `<p class="big">${title}</p>${boardHtml(true)}<button class="start-btn" data-act="again">Play again</button>`;
+    }
+  }
+  return '';
+}
+
+const SAFETY_TAG = '<div class="safety-tag">🛟 Safety answer · half points</div>';
+
+function matchupHtml(m, reveal) {
+  const card = (side) => {
+    const text = m.answers[side];
+    let cls = 'answer' + (side ? ' b' : '');
+    if (text == null) cls += ' missing';
+    let extra = '';
+    if (reveal) {
+      const o = m.outcome || {};
+      if ((o.kind === 'win' || o.kind === 'forfeit') && o.side === side) cls += ' winner';
+      else if (o.kind === 'win') cls += ' loser';
+      const p = st.players[m.authors[side]];
+      const votes = m.votes[side];
+      const showVotes = o.kind === 'win' || o.kind === 'tie';
+      const safety = m.safety && m.safety[side] ? SAFETY_TAG : '';
+      extra = `<div class="who">${avatar(p)}${esc(p.name)}</div>${safety}
+        <div class="tally">${showVotes ? `<span>${plural(votes.length, 'vote')}</span><span class="voters">${votes.map((v) => avatar(st.players[v], 'sm')).join('')}</span>` : ''}
+        ${m.points[side] ? `<span class="pts">+${fmt(m.points[side])}</span>` : ''}</div>`;
+    }
+    return `<div class="${cls}"><span class="letter">${side ? 'B' : 'A'}</span>${text == null ? 'No answer' : esc(text)}${extra}</div>`;
+  };
+  const waiting = st.players.filter((p) => p.status === 'todo').length;
+  const footer = reveal
+    ? `<div class="banner">${outcomeText(st, m)}</div>`
+    : `<div class="hint">${waiting ? `Vote on your phone! Waiting on ${plural(waiting, 'vote')}…` : 'Votes are in!'}</div>`;
+  return `<div class="prompt-card">${esc(m.prompt)}</div>
+    <div class="versus">${card(0)}<div class="vs">VS</div>${card(1)}</div>${footer}`;
+}
+
+function finalRevealHtml() {
+  const f = st.final;
+  const results = f.results || [];
+  const dense = results.length > 8;
+  const cards = results.map((r) => {
+    const p = st.players[r.author];
+    const win = f.winners.includes(r.author);
+    return `<div class="answer ${win ? 'winner' : ''}">${esc(r.text)}
+      <div class="who">${avatar(p, 'sm')}${esc(p.name)}${win ? ' 👑' : ''}</div>${r.safety ? SAFETY_TAG : ''}
+      <div class="tally"><span>${plural(r.votes, 'vote')}</span>${dense ? '' : `<span class="voters">${r.voters.map(([v, k]) => `<span class="voter">${avatar(st.players[v], 'sm')}${k > 1 ? `<b>×${k}</b>` : ''}</span>`).join('')}</span>`}
+      ${r.points ? `<span class="pts">+${fmt(r.points)}</span>` : ''}</div></div>`;
+  }).join('');
+  const sweep = f.sweep != null ? `<div class="banner">🧹 CLEAN SWEEP for ${esc(st.players[f.sweep].name)}!</div>` : '';
+  return `<div class="prompt-card">${esc(f.prompt)}</div>${sweep}<div class="grid ${dense ? 'dense' : ''}">${cards || '<div class="hint">Nobody answered 🦗</div>'}</div>`;
+}
+
+function boardHtml(final = false) {
+  const s = standings(st.players);
+  // Past 6 players: two columns, reading down the first and then the second.
+  const two = s.length > 6 ? `class="board two" style="grid-template-rows:repeat(${Math.ceil(s.length / 2)}, auto)"` : 'class="board"';
+  return `<div ${two}>${s.map((p, k) => `
+    <div class="row ${p.rank === 1 && final ? 'first' : ''}" style="animation-delay:${k * 0.05}s">
+      <span class="rank">${p.rank}</span>${avatar(p)}<span class="name">${esc(p.name)}</span>
+      <span class="gain">${p.gained && !final ? `+${fmt(p.gained)}` : ''}</span>
+      <span class="score">${fmt(p.score)}</span></div>`).join('')}</div>`;
+}
+
+function stripHtml() {
+  return st.players.map((p) => {
+    const voting = ['vote', 'final_vote'].includes(st.phase.kind);
+    const badge = p.status === 'done' ? '✅' : p.status === 'todo' ? (voting ? '🗳️' : '✍️') : '';
+    return `<div class="p ${p.status} ${p.connected ? '' : 'off'}" title="${p.connected ? '' : 'Offline'}">
+      ${avatar(p, 'lg')}<span class="badge">${badge}</span>
+      <span class="n">${esc(p.name)}</span><span class="s">${fmt(p.score)}</span></div>`;
+  }).join('');
+}
+</script>
+</body>
+</html>

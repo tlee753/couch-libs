@@ -1,0 +1,21 @@
+[package]
+name = "couch-libs"
+version = "1.0.0"
+edition = "2024"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+futures-util = "0.3.34"
+local-ip-address = "0.6.15"
+qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
+rand = "0.9"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["full"] }
+
+[target."cfg(windows)".dependencies]
+tray-icon = "0.28.0"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_Threading"] }
+
+[build-dependencies]
+embed-resource = "3.0.12"
