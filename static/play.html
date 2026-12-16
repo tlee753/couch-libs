@@ -21,7 +21,6 @@
     <div class="clock" id="clock" hidden></div>
     <div class="right">
       <button class="score-btn" id="scoreBtn" title="Show the scores"></button>
-      <button class="secondary theme-btn" id="themeBtn"></button>
     </div>
   </header>
   <div id="body"></div>
@@ -29,7 +28,8 @@
   <!-- Tap your points for the live scoreboard. -->
   <div id="sheet" class="sheet" hidden>
     <div class="sheet-card">
-      <div class="sheet-head"><span>Scores</span><button class="secondary" id="sheetClose">✕</button></div>
+      <div class="sheet-head"><span>Scores</span>
+        <span><button class="secondary" data-act="theme" title="Switch theme"></button> <button class="secondary" id="sheetClose">✕</button></span></div>
       <div id="sheetBody"></div>
     </div>
   </div>
@@ -93,6 +93,7 @@ document.addEventListener('click', (e) => {
       send('join', { name: st.players[st.me.index].name, color: d.c });
       break;
     case 'leave': send('leave'); break;
+    case 'theme': toggleTheme(); syncThemeButtons(); break;
     case 'start': send('start'); break;
     case 'again': send('new_game'); break;
     case 'next': send('next'); break;
@@ -157,8 +158,11 @@ $('who').onclick = () => {
   localStorage.setItem('couchlibs-name', name.trim());
   send('rename', { name: name.trim() });
 };
-$('themeBtn').textContent = themeIcon();
-$('themeBtn').onclick = () => { toggleTheme(); $('themeBtn').textContent = themeIcon(); };
+// The theme switch lives in the lobby and the scoreboard sheet, to keep the header roomy.
+function syncThemeButtons() {
+  document.querySelectorAll('[data-act="theme"]').forEach((b) => { b.textContent = themeIcon(); });
+}
+syncThemeButtons();
 
 /** The scoreboard sheet: live bars, with what each player has gained this round. */
 function renderSheet() {
@@ -260,7 +264,8 @@ function bodyHtml() {
         ${host || `<div class="muted" style="text-align:center">${settingsSummary(st)}</div>`}
         <div class="card"><h3>Players (${n}/${st.max_players})</h3><div class="players">${st.players.map(chip).join('')}</div></div>
         <div class="card"><h3>Your color</h3><div class="swatches">${swatchesHtml(p.color)}</div></div>
-        <button class="secondary" data-act="leave">Leave game</button>`;
+        <div class="lobby-foot"><button class="secondary" data-act="leave">Leave game</button>
+          <button class="secondary" data-act="theme" title="Switch theme">${themeIcon()}</button></div>`;
     }
     case 'answer': {
       const todo = me.prompts.filter((q) => q.answer == null);

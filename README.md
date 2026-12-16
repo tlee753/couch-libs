@@ -8,8 +8,10 @@ phone.
 
 <p>
   <img src="docs/screenshots/phone-answer.png" alt="Answering a prompt on a phone" width="300">
-  <img src="docs/screenshots/phone-vote.png" alt="Voting in the final round on a phone" width="300">
+  <img src="docs/screenshots/phone-vote.png" alt="Handing out 3 votes in the final round on a phone" width="300">
 </p>
+
+![Scores between rounds: before this round, plus what each player gained](docs/screenshots/tv-scores.png)
 
 ![Final round results with 12 players](docs/screenshots/tv-final.png)
 

@@ -86,8 +86,8 @@ function render() {
   $('newgame').hidden = ph === 'lobby';
   renderTimer();
   setHtml($('stage'), stageHtml());
-  // The leaderboard screens show scores already.
-  setHtml($('strip'), ['lobby', 'scores', 'game_over'].includes(ph) ? '' : stripHtml());
+  // Hidden where the screen already shows everyone (and the final reveal needs the room).
+  setHtml($('strip'), ['lobby', 'scores', 'final_reveal', 'game_over'].includes(ph) ? '' : stripHtml());
 }
 
 function stageHtml() {
